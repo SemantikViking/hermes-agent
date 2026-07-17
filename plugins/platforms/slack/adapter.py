@@ -1240,7 +1240,10 @@ class SlackAdapter(BasePlatformAdapter):
             # already showed an ephemeral "Running /cmd…" message.  If we have
             # a stashed response_url for this channel, replace that ack with
             # the actual command reply ephemerally instead of posting publicly.
-            slash_ctx = self._pop_slash_context(chat_id)
+            if not (metadata or {}).get("skip_slash_ephemeral"):
+                slash_ctx = self._pop_slash_context(chat_id)
+            else:
+                slash_ctx = None
             if slash_ctx:
                 return await self._send_slash_ephemeral(
                     slash_ctx,

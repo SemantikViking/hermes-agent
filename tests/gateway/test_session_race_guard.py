@@ -307,6 +307,7 @@ async def test_clarify_reply_is_echoed_before_gateway_returns_empty():
     assert send_args[0] == "C123"
     assert send_args[1] == "📝 Submitted input:\nNeed more info"
     assert send_kwargs["reply_to"] == "123.456"
+    assert send_kwargs["metadata"]["skip_slash_ephemeral"] is True
 
 
 @pytest.mark.asyncio

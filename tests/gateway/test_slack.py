@@ -2002,6 +2002,50 @@ class TestMessageRouting:
         adapter.handle_message.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_thread_reply_to_own_bot_message_without_session_is_processed(
+        self, adapter
+    ):
+        """Replies to a prior Hermes briefing should still wake the agent.
+
+        The in-memory bot-message cache is cold here to simulate a restart.
+        The adapter must fall back to Slack thread history so a cron-delivered
+        briefing can still be replied to later.
+        """
+        adapter._app.client.conversations_replies = AsyncMock(
+            return_value={
+                "messages": [
+                    {
+                        "ts": "1000.0",
+                        "user": "U_BOT",
+                        "bot_id": "B_CRON",
+                        "text": "Morning briefing: check your calendar.",
+                    },
+                    {
+                        "ts": "1000.5",
+                        "user": "U_USER",
+                        "text": "Please remind me about the 2pm call.",
+                    },
+                ]
+            }
+        )
+
+        event = {
+            "text": "Please remind me about the 2pm call.",
+            "user": "U_USER",
+            "channel": "C123",
+            "channel_type": "channel",
+            "ts": "1000.5",
+            "thread_ts": "1000.0",
+        }
+
+        await adapter._handle_slack_message(event)
+
+        adapter.handle_message.assert_called_once()
+        msg_event = adapter.handle_message.call_args[0][0]
+        assert msg_event.reply_to_message_id == "1000.0"
+        assert msg_event.reply_to_text == "Morning briefing: check your calendar."
+
+    @pytest.mark.asyncio
     async def test_message_edits_ignored(self, adapter):
         """Message edits should be ignored."""
         event = {
@@ -2967,6 +3011,75 @@ class TestClarifyEcho:
         assert send_kwargs["chat_id"] == "C123"
         assert send_kwargs["reply_to"] == "123.456"
         assert send_kwargs["content"] == "📝 Submitted input:\nNeed more info"
+
+    @pytest.mark.asyncio
+    async def test_clarify_echo_ignores_pending_slash_ephemeral_context(
+        self,
+    ):
+        from tools.clarify_gateway import clear_session, register
+        from gateway.config import Platform
+        from gateway.platforms.base import MessageEvent, MessageType, SendResult
+        from gateway.session import SessionSource, build_session_key
+        from plugins.platforms.slack.adapter import _slash_user_id
+
+        config = PlatformConfig(enabled=True, token="xoxb-test-token")
+        adapter = SlackAdapter(config)
+        adapter._app = MagicMock()
+        adapter._app.client = AsyncMock()
+        adapter._bot_user_id = "U_BOT"
+        adapter._running = True
+        adapter._message_handler = AsyncMock(return_value=None)
+        adapter._app.client.chat_postMessage = AsyncMock(
+            return_value={"ts": "999.000"}
+        )
+        adapter._send_slash_ephemeral = AsyncMock()
+
+        source = SessionSource(
+            platform=Platform.SLACK,
+            chat_id="C123",
+            chat_type="group",
+            user_id="U_USER",
+            thread_id="123.000",
+        )
+        event = MessageEvent(
+            text="Need more info",
+            source=source,
+            message_id="123.456",
+            message_type=MessageType.TEXT,
+        )
+        session_key = build_session_key(
+            source,
+            group_sessions_per_user=True,
+            thread_sessions_per_user=False,
+        )
+        adapter._active_sessions[session_key] = asyncio.Event()
+        adapter._session_tasks[session_key] = asyncio.current_task()
+        register(
+            clarify_id="clarify-1",
+            session_key=session_key,
+            question="Which folder?",
+            choices=None,
+        )
+        adapter._slash_command_contexts[("C123", "U_USER")] = {
+            "response_url": "https://example.invalid/response",
+            "ts": 1.0,
+        }
+
+        token = _slash_user_id.set("U_USER")
+        try:
+            await adapter.handle_message(event)
+        finally:
+            _slash_user_id.reset(token)
+            clear_session(session_key)
+            adapter._active_sessions.pop(session_key, None)
+            adapter._session_tasks.pop(session_key, None)
+
+        adapter._send_slash_ephemeral.assert_not_awaited()
+        adapter._app.client.chat_postMessage.assert_awaited_once()
+        send_kwargs = adapter._app.client.chat_postMessage.await_args.kwargs
+        assert send_kwargs["channel"] == "C123"
+        assert send_kwargs["thread_ts"] == "123.000"
+        assert send_kwargs["text"] == "📝 Submitted input:\nNeed more info"
 
 
 # ---------------------------------------------------------------------------

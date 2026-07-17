@@ -7501,13 +7501,15 @@ class GatewayRunner(GatewayAuthorizationMixin, GatewayKanbanWatchersMixin, Gatew
                                     _raw_clarify_reply,
                                 )
                         if _echo_text:
+                            _echo_metadata = self._thread_metadata_for_source(
+                                source, getattr(event, "message_id", None)
+                            ) or {}
+                            _echo_metadata["skip_slash_ephemeral"] = True
                             await _echo_adapter.send(
                                 source.chat_id,
                                 _echo_text,
                                 reply_to=self._reply_anchor_for_event(event),
-                                metadata=self._thread_metadata_for_source(
-                                    source, getattr(event, "message_id", None)
-                                ),
+                                metadata=_echo_metadata,
                             )
                     except Exception as exc:
                         logger.warning(
