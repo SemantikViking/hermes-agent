@@ -7485,6 +7485,37 @@ class GatewayRunner(GatewayAuthorizationMixin, GatewayKanbanWatchersMixin, Gatew
                         "Gateway intercepted clarify text response (session=%s, id=%s)",
                         _quick_key, _pending_clarify.clarify_id,
                     )
+                    try:
+                        _echo_adapter = self.adapters.get(source.platform)
+                        _echo_text = None
+                        if _echo_adapter:
+                            _formatter = getattr(
+                                _echo_adapter,
+                                "format_intercepted_clarify_response",
+                                None,
+                            )
+                            if callable(_formatter):
+                                _echo_text = _formatter(
+                                    event,
+                                    _pending_clarify,
+                                    _raw_clarify_reply,
+                                )
+                        if _echo_text:
+                            await _echo_adapter.send(
+                                source.chat_id,
+                                _echo_text,
+                                reply_to=self._reply_anchor_for_event(event),
+                                metadata=self._thread_metadata_for_source(
+                                    source, getattr(event, "message_id", None)
+                                ),
+                            )
+                    except Exception as exc:
+                        logger.warning(
+                            "Failed to echo clarify response for %s: %s",
+                            _quick_key,
+                            exc,
+                            exc_info=True,
+                        )
                     # Acknowledge with empty string so adapters that emit
                     # the agent's response don't double-post.  The agent
                     # itself will produce the next user-facing message.

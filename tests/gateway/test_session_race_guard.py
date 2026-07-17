@@ -260,6 +260,56 @@ def test_merge_pending_message_event_promotes_document_followups_over_text():
 
 
 @pytest.mark.asyncio
+async def test_clarify_reply_is_echoed_before_gateway_returns_empty():
+    from tools.clarify_gateway import clear_session, register
+
+    runner = _make_runner()
+
+    slack_adapter = MagicMock()
+    slack_adapter.send = AsyncMock(return_value=SendResult(success=True, message_id="m1"))
+    slack_adapter.format_intercepted_clarify_response = MagicMock(
+        return_value="📝 Submitted input:\nNeed more info"
+    )
+    runner.adapters[Platform.SLACK] = slack_adapter
+
+    source = SessionSource(
+        platform=Platform.SLACK,
+        chat_id="C123",
+        chat_type="group",
+        user_id="U_USER",
+        thread_id="T123",
+    )
+    event = MessageEvent(
+        text="Need more info",
+        message_type=MessageType.TEXT,
+        source=source,
+        message_id="123.456",
+    )
+    session_key = build_session_key(source)
+
+    register(
+        clarify_id="clarify-1",
+        session_key=session_key,
+        question="Which folder?",
+        choices=None,
+    )
+
+    try:
+        result = await runner._handle_message(event)
+    finally:
+        clear_session(session_key)
+
+    assert result == ""
+    slack_adapter.format_intercepted_clarify_response.assert_called_once()
+    slack_adapter.send.assert_awaited_once()
+    send_args = slack_adapter.send.await_args.args
+    send_kwargs = slack_adapter.send.await_args.kwargs
+    assert send_args[0] == "C123"
+    assert send_args[1] == "📝 Submitted input:\nNeed more info"
+    assert send_kwargs["reply_to"] == "123.456"
+
+
+@pytest.mark.asyncio
 async def test_recent_telegram_text_followup_is_queued_without_interrupt():
     runner = _make_runner()
     event = _make_event(text="follow-up")
